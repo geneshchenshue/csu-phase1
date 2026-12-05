@@ -1,4 +1,8 @@
+#include "roster_data.h"
 #include "simulation.h"
+static constexpr int32_t FLOOR_Y = 0;
+static constexpr int32_t STAGE_WIDTH = 1920;
+static constexpr int32_t MAX_DIST = 900;
 #include <algorithm>
 
 namespace csu {
@@ -19,19 +23,11 @@ void Simulation::InitFighter(int idx, FighterId id, int32_t start_x, int8_t faci
     f.facing = facing;
     f.super_gauge = 100; // Start with 1.0 Bar in prototype for immediate testing
 
-    if (id == FighterId::Ryu) {
-        f.style = StyleType::RedPower;
-        f.max_vitality = 10000;
-        f.max_stun = 1000;
-    } else if (id == FighterId::Charlie) {
-        f.style = StyleType::BlueCounter;
-        f.max_vitality = 10000;
-        f.max_stun = 1000;
-    } else {
-        f.style = StyleType::GreenParry;
-        f.max_vitality = 10750;
-        f.max_stun = 1050;
-    }
+    int spec_idx = (idx < ROSTER_SPEC_COUNT) ? idx : 0;
+    const FighterSpec& spec = ROSTER_SPECS[spec_idx];
+    f.style = (spec.style_id == 0) ? StyleType::RedPower : (spec.style_id == 1) ? StyleType::BlueCounter : StyleType::GreenParry;
+    f.max_vitality = spec.max_vitality;
+    f.max_stun = spec.max_stun;
     f.vitality = f.max_vitality;
     f.stun_meter = 0;
     for (int i = 0; i < 15; ++i) f.dir_history[i] = 5;
@@ -123,7 +119,6 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
     bool double_btn = (punch_count >= 2) || (kick_count >= 2);
     bool kick_used  = (kick_count > 0) && (punch_count == 0);
 
-    // Green Style: 10-frame Parry on fresh forward (6) or down (2) tap
     bool fresh_parry_tap = (dir == 6 && f.dir_history[1] != 6 && f.dir_history[1] != 3 && f.dir_history[1] != 9) ||
                            (dir == 2 && f.dir_history[1] != 2 && f.dir_history[1] != 1 && f.dir_history[1] != 3);
     if (f.style == StyleType::GreenParry && fresh_parry_tap &&
@@ -133,7 +128,6 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
         f.parry_lockout_frames = 23;
     }
 
-    // Blue Style: 1-Bar Blockstun Counter (6 + PP/KK)
     if (f.style == StyleType::BlueCounter && f.state == ActionState::Blockstun &&
         dir == 6 && double_btn && f.super_gauge >= 100) {
         f.super_gauge -= 100;
@@ -150,68 +144,58 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
     bool can_cancel = (f.state == ActionState::NormalAttack && f.attack_has_connected && f.state_frame <= 14);
 
     if ((is_neutral || can_cancel) && any_btn) {
-        // 3-Bar ULTRA (2xQCF + PP/KK)
-        if (HasDoubleQuarterCircleForward(f) && double_btn && f.super_gauge == 300) {
-            f.super_gauge = 0;
+        if (HasDoubleQuarterCircleForward(f) && double_btn && f.super_gauge >= COST_ULTRA) {
+            f.super_gauge -= COST_ULTRA;
             f.state = ActionState::UltraMove;
             f.state_frame = 0;
             f.state_duration = (f.id == FighterId::Ryu) ? 46 : (f.id == FighterId::Charlie) ? 42 : 48;
             f.attack_has_connected = false;
             if (f.id == FighterId::Ryu) {
                 f.vel_x = Fixed::FromInt(6) * f.facing;
-                f.vel_y = Fixed::FromInt(14); // Shin Shoryuken rise
+                f.vel_y = Fixed::FromInt(14);
             } else if (f.id == FighterId::Charlie) {
-                f.vel_x = Fixed::FromInt(11) * f.facing; // Crossfire Blitz
+                f.vel_x = Fixed::FromInt(11) * f.facing;
             } else {
-                f.vel_x = Fixed::FromInt(9) * f.facing; // Alex Heavy Hammer
+                f.vel_x = Fixed::FromInt(9) * f.facing;
             }
-        }
-        // 2-Bar SUPER (2xQCF + P/K)
-        else if (HasDoubleQuarterCircleForward(f) && !double_btn && f.super_gauge >= 200) {
-            f.super_gauge -= 200;
+        } else if (HasDoubleQuarterCircleForward(f) && !double_btn && f.super_gauge >= COST_SUPER) {
+            f.super_gauge -= COST_SUPER;
             f.state = ActionState::SuperMove;
             f.state_frame = 0;
             f.state_duration = (f.id == FighterId::Charlie) ? 38 : 36;
             f.attack_has_connected = false;
             if (f.id == FighterId::Ryu) {
-                // Shinku Hadoken
                 for (auto& p : state_.projectiles) {
                     if (!p.active) {
-                        p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(95 * f.facing),
+                        p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(95 * f.facing),
                              Fixed::FromInt(FLOOR_Y + 110), Fixed::FromInt(15 * f.facing), 1650, 320, true};
                         break;
                     }
                 }
             } else if (f.id == FighterId::Charlie) {
-                // Sonic Tempest
                 for (auto& p : state_.projectiles) {
                     if (!p.active) {
-                        p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(95 * f.facing),
+                        p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(95 * f.facing),
                              Fixed::FromInt(FLOOR_Y + 115), Fixed::FromInt(16 * f.facing), 1550, 280, true};
                         break;
                     }
                 }
             } else {
-                // Alex Hyper Bomb / Stun Gun lunge
                 f.vel_x = Fixed::FromInt(11) * f.facing;
             }
-        }
-        // 0.5-Bar ENHANCED (QCF + PP/KK)
-        else if (HasQuarterCircleForward(f) && double_btn && f.super_gauge >= 50) {
-            f.super_gauge -= 50;
+        } else if (HasQuarterCircleForward(f) && double_btn && f.super_gauge >= COST_ENHANCED) {
+            f.super_gauge -= COST_ENHANCED;
             f.state = ActionState::EnhancedMove;
             f.state_frame = 0;
             f.state_duration = 28;
             f.attack_has_connected = false;
             if (f.id == FighterId::Ryu) {
                 if (kick_used) {
-                    // EX Tatsumaki forward spin
                     f.vel_x = Fixed::FromInt(12) * f.facing;
                 } else {
-                    // EX Hadoken
                     for (auto& p : state_.projectiles) {
                         if (!p.active) {
-                            p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
+                            p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
                                  Fixed::FromInt(FLOOR_Y + 110), Fixed::FromInt(14 * f.facing), 1050, 230, true};
                             break;
                         }
@@ -219,40 +203,33 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
                 }
             } else if (f.id == FighterId::Charlie) {
                 if (kick_used) {
-                    // EX Somersault
                     f.vel_x = Fixed::FromInt(5) * f.facing;
                     f.vel_y = Fixed::FromInt(17);
                 } else {
-                    // EX Sonic Boom
                     for (auto& p : state_.projectiles) {
                         if (!p.active) {
-                            p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
+                            p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
                                  Fixed::FromInt(FLOOR_Y + 110), Fixed::FromInt(15 * f.facing), 1000, 210, true};
                             break;
                         }
                     }
                 }
             } else {
-                // Alex EX Slash Elbow / Power Bomb dash
                 f.vel_x = Fixed::FromInt(11) * f.facing;
             }
-        }
-        // 0-Bar SPECIAL (QCF + P/K)
-        else if (HasQuarterCircleForward(f) && !double_btn) {
+        } else if (HasQuarterCircleForward(f) && !double_btn) {
             f.state = ActionState::SpecialMove;
             f.state_frame = 0;
             f.state_duration = 26;
             f.attack_has_connected = false;
             if (f.id == FighterId::Ryu) {
                 if (kick_used) {
-                    // Tatsumaki / Rising Dragon anti-air lift
                     f.vel_x = Fixed::FromInt(8) * f.facing;
                     f.vel_y = Fixed::FromInt(11);
                 } else {
-                    // Hadoken
                     for (auto& p : state_.projectiles) {
                         if (!p.active) {
-                            p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
+                            p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
                                  Fixed::FromInt(FLOOR_Y + 110), Fixed::FromInt(9 * f.facing), 700, 140, false};
                             break;
                         }
@@ -260,26 +237,21 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
                 }
             } else if (f.id == FighterId::Charlie) {
                 if (kick_used) {
-                    // Somersault anti-air
                     f.vel_x = Fixed::FromInt(3) * f.facing;
                     f.vel_y = Fixed::FromInt(15);
                 } else {
-                    // Sonic Boom
                     for (auto& p : state_.projectiles) {
                         if (!p.active) {
-                            p = {true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
+                            p = ProjectileSnapshot{true, static_cast<uint8_t>(idx), f.pos_x + Fixed::FromInt(90 * f.facing),
                                  Fixed::FromInt(FLOOR_Y + 110), Fixed::FromInt(11 * f.facing), 680, 120, false};
                             break;
                         }
                     }
                 }
             } else {
-                // Alex Flash Chop / Slash Elbow
                 f.vel_x = Fixed::FromInt(8) * f.facing;
             }
-        }
-        // Standard Normal Attack
-        else if (is_neutral) {
+        } else if (is_neutral) {
             f.state = ActionState::NormalAttack;
             f.state_frame = 0;
             bool heavy = (chord & (IN_HP | IN_HK)) != 0;
@@ -317,6 +289,211 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
         }
     }
 
-    // Physics Integration
     f.pos_x += f.vel_x;
-    if (f.pos_y > Fixed::FromInt(FLOOR_Y) || f.vel
+    if (f.pos_y > Fixed::FromInt(FLOOR_Y) || f.vel_y > Fixed(0)) {
+        f.pos_y += f.vel_y;
+        f.vel_y -= Fixed::FromRatio(12, 10);
+        if (f.pos_y <= Fixed::FromInt(FLOOR_Y)) {
+            f.pos_y = Fixed::FromInt(FLOOR_Y);
+            f.vel_y = Fixed(0);
+            f.vel_x = Fixed(0);
+            if (f.state == ActionState::Jump) f.state = ActionState::Idle;
+        }
+    } else {
+        f.vel_x = f.vel_x * Fixed::FromRatio(82, 100);
+    }
+
+    if (f.state != ActionState::Idle && f.state != ActionState::WalkForward &&
+        f.state != ActionState::WalkBackward && f.state != ActionState::Crouch &&
+        f.state != ActionState::Jump) {
+        f.state_frame++;
+        if (f.state_frame >= f.state_duration) {
+            f.state = ActionState::Idle;
+            f.state_frame = 0;
+            f.combo_count = 0;
+        }
+    }
+}
+
+void Simulation::ResolvePushboxes() {
+    FighterSnapshot& p1 = state_.fighters[0];
+    FighterSnapshot& p2 = state_.fighters[1];
+
+    AABB b1 = ComputeBoxes(0).pushbox;
+    AABB b2 = ComputeBoxes(1).pushbox;
+    if (AABB::Overlaps(b1, b2)) {
+        Fixed mid = Fixed((p1.pos_x.raw + p2.pos_x.raw) / 2);
+        Fixed half_w = Fixed::FromInt(42);
+        if (p1.pos_x <= p2.pos_x) {
+            p1.pos_x = mid - half_w;
+            p2.pos_x = mid + half_w;
+        } else {
+            p1.pos_x = mid + half_w;
+            p2.pos_x = mid - half_w;
+        }
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        if (state_.fighters[i].pos_x < Fixed::FromInt(120))  state_.fighters[i].pos_x = Fixed::FromInt(120);
+        if (state_.fighters[i].pos_x > Fixed::FromInt(1800)) state_.fighters[i].pos_x = Fixed::FromInt(1800);
+    }
+    Fixed diff = p2.pos_x - p1.pos_x;
+    if (diff > Fixed::FromInt(MAX_DIST)) {
+        Fixed excess = Fixed((diff.raw - Fixed::FromInt(MAX_DIST).raw) / 2);
+        p1.pos_x += excess;
+        p2.pos_x -= excess;
+    } else if (diff < -Fixed::FromInt(MAX_DIST)) {
+        Fixed excess = Fixed((-Fixed::FromInt(MAX_DIST).raw - diff.raw) / 2);
+        p1.pos_x -= excess;
+        p2.pos_x += excess;
+    }
+}
+
+void Simulation::UpdateProjectiles() {
+    for (auto& p : state_.projectiles) {
+        if (!p.active) continue;
+        p.pos_x += p.vel_x;
+        if (p.pos_x < Fixed::FromInt(0) || p.pos_x > Fixed::FromInt(STAGE_WIDTH)) {
+            p.active = false;
+            continue;
+        }
+        int def_idx = 1 - p.owner_idx;
+        FighterSnapshot& def = state_.fighters[def_idx];
+        AABB proj_box{p.pos_x - Fixed::FromInt(30), p.pos_y - Fixed::FromInt(30), Fixed::FromInt(60), Fixed::FromInt(60)};
+        if (AABB::Overlaps(proj_box, ComputeBoxes(def_idx).hurtbox)) {
+            p.active = false;
+            bool holding_back = (def.dir_history[0] == 4 || def.dir_history[0] == 1 || def.dir_history[0] == 7);
+            if (def.parry_active_frames > 0) {
+                def.parry_active_frames = 0;
+                def.parry_lockout_frames = 0;
+                def.state = ActionState::GreenParrySuccess;
+                def.state_frame = 0;
+                def.state_duration = 8;
+                def.hitstop_frames = 6;
+                def.super_gauge = std::min<uint16_t>(300, def.super_gauge + 35);
+            } else if (holding_back) {
+                def.state = ActionState::Blockstun;
+                def.state_frame = 0;
+                def.state_duration = 14;
+                def.hitstop_frames = 6;
+                uint16_t chip = (state_.fighters[p.owner_idx].style == StyleType::RedPower)
+                    ? static_cast<uint16_t>((p.chip_damage * 115) / 100) : p.chip_damage;
+                def.vitality = (def.vitality > chip) ? (def.vitality - chip) : 0;
+            } else {
+                def.state = ActionState::Hitstun;
+                def.state_frame = 0;
+                def.state_duration = 18;
+                def.hitstop_frames = 8;
+                uint16_t dmg = (state_.fighters[p.owner_idx].style == StyleType::RedPower)
+                    ? static_cast<uint16_t>((p.damage * 108) / 100) : p.damage;
+                def.vitality = (def.vitality > dmg) ? (def.vitality - dmg) : 0;
+            }
+        }
+    }
+}
+
+void Simulation::ResolveCombat() {
+    for (int atk_idx = 0; atk_idx < 2; ++atk_idx) {
+        int def_idx = 1 - atk_idx;
+        FighterSnapshot& atk = state_.fighters[atk_idx];
+        FighterSnapshot& def = state_.fighters[def_idx];
+
+        ResolvedBoxes ab = ComputeBoxes(atk_idx);
+        if (!ab.hitbox_active || atk.attack_has_connected) continue;
+
+        ResolvedBoxes db = ComputeBoxes(def_idx);
+        if (!AABB::Overlaps(ab.hitbox, db.hurtbox)) continue;
+
+        atk.attack_has_connected = true;
+        bool holding_back = (def.dir_history[0] == 4 || def.dir_history[0] == 1 || def.dir_history[0] == 7);
+
+        if (def.parry_active_frames > 0) {
+            def.parry_active_frames = 0;
+            def.parry_lockout_frames = 0;
+            def.state = ActionState::GreenParrySuccess;
+            def.state_frame = 0;
+            def.state_duration = 6;
+            atk.hitstop_frames = 10;
+            def.hitstop_frames = 6;
+            def.super_gauge = std::min<uint16_t>(300, def.super_gauge + 40);
+            continue;
+        }
+
+        uint16_t base_dmg = 450;
+        uint16_t base_chip = 0;
+        if (atk.state == ActionState::SpecialMove)  { base_dmg = (atk.id == FighterId::Alex) ? 920 : 850;  base_chip = 140; }
+        if (atk.state == ActionState::EnhancedMove) { base_dmg = (atk.id == FighterId::Alex) ? 1380 : 1250; base_chip = 240; }
+        if (atk.state == ActionState::SuperMove)    { base_dmg = (atk.id == FighterId::Ryu) ? 2550 : 2400;  base_chip = 420; }
+        if (atk.state == ActionState::UltraMove)    { base_dmg = (atk.id == FighterId::Alex) ? 4100 : 3800;  base_chip = 650; }
+        if (atk.state == ActionState::BlueCounter)  { base_dmg = 650;  base_chip = 0;   }
+
+        if (holding_back) {
+            def.state = ActionState::Blockstun;
+            def.state_frame = 0;
+            def.state_duration = 16;
+            atk.hitstop_frames = 8;
+            def.hitstop_frames = 8;
+            def.vel_x = Fixed::FromInt(5) * atk.facing;
+
+            uint16_t chip = (atk.style == StyleType::RedPower)
+                ? static_cast<uint16_t>((base_chip * 115) / 100) : base_chip;
+            if (atk.state == ActionState::BlueCounter) chip = 0;
+            def.vitality = (def.vitality > chip) ? (def.vitality - chip) : 0;
+            atk.super_gauge = std::min<uint16_t>(300, atk.super_gauge + 20);
+            def.super_gauge = std::min<uint16_t>(300, def.super_gauge + 15);
+            continue;
+        }
+
+        static constexpr uint16_t SCALE_TABLE[6] = {100, 100, 85, 70, 60, 50};
+        uint8_t scale_idx = std::min<uint8_t>(5, def.combo_count);
+        uint32_t dmg = (base_dmg * SCALE_TABLE[scale_idx]) / 100;
+        if (atk.style == StyleType::RedPower) dmg = (dmg * 108) / 100;
+
+        def.combo_count++;
+        def.state = ActionState::Hitstun;
+        def.state_frame = 0;
+        def.state_duration = 20;
+        atk.hitstop_frames = 10;
+        def.hitstop_frames = 10;
+        def.vel_x = Fixed::FromInt(7) * atk.facing;
+
+        def.vitality = (def.vitality > dmg) ? (def.vitality - static_cast<uint16_t>(dmg)) : 0;
+        def.stun_meter = std::min<uint16_t>(def.max_stun, def.stun_meter + 120);
+        atk.super_gauge = std::min<uint16_t>(300, atk.super_gauge + 35);
+    }
+}
+
+ResolvedBoxes Simulation::ComputeBoxes(int idx) const {
+    const FighterSnapshot& f = state_.fighters[idx];
+    ResolvedBoxes out{};
+
+    bool crouching = (f.state == ActionState::Crouch);
+    Fixed body_h = crouching ? Fixed::FromInt(135) : Fixed::FromInt(215);
+
+    out.pushbox = {f.pos_x - Fixed::FromInt(42), f.pos_y, Fixed::FromInt(84), Fixed::FromInt(175)};
+    out.hurtbox = {f.pos_x - Fixed::FromInt(54), f.pos_y, Fixed::FromInt(108), body_h};
+
+    bool in_attack = (f.state == ActionState::NormalAttack || f.state == ActionState::SpecialMove ||
+                      f.state == ActionState::EnhancedMove || f.state == ActionState::SuperMove ||
+                      f.state == ActionState::UltraMove || f.state == ActionState::BlueCounter);
+    if (in_attack && f.state_frame >= 4 && f.state_frame <= 9) {
+        out.hitbox_active = true;
+        Fixed reach = (f.state == ActionState::UltraMove || f.state == ActionState::SuperMove)
+            ? Fixed::FromInt(175) : (f.id == FighterId::Alex) ? Fixed::FromInt(135) : Fixed::FromInt(120);
+        Fixed hx = (f.facing == 1) ? (f.pos_x + Fixed::FromInt(30)) : (f.pos_x - Fixed::FromInt(30) - reach);
+        out.hitbox = {hx, f.pos_y + Fixed::FromInt(85), reach, Fixed::FromInt(65)};
+    }
+
+    out.sensor_active = (f.parry_active_frames > 0);
+    out.sensor_box = {f.pos_x - Fixed::FromInt(66), f.pos_y, Fixed::FromInt(132), body_h};
+
+    if (in_attack && f.state_frame < 4) {
+        out.proximity_active = true;
+        Fixed px = (f.facing == 1) ? (f.pos_x + Fixed::FromInt(40)) : (f.pos_x - Fixed::FromInt(220));
+        out.proximity_box = {px, f.pos_y, Fixed::FromInt(180), Fixed::FromInt(190)};
+    }
+
+    return out;
+}
+
+} // namespace csu
