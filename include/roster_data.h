@@ -54,7 +54,7 @@ inline constexpr FighterSpec ROSTER_SPECS[] = {
     {46, "Fighter 46", 1, 10500, 950, 53, 10, 38, 10, 920, 1360, 2500, 4020},
     {47, "Fighter 47", 2, 11000, 1000, 54, 10, 39, 10, 955, 1405, 2550, 4100},
 };
-inline constexpr int ROSTER_SPEC_COUNT = 3;
+inline constexpr int ROSTER_SPEC_COUNT = static_cast<int>(sizeof(ROSTER_SPECS) / sizeof(ROSTER_SPECS[0]));
 inline constexpr StageSpec STAGE_SPECS[] = {
     {0,  "Suzaku Castle Rooftop",   1920, 900, 0},
     {1,  "USAF Air Force Base",     1920, 900, 0},
@@ -97,7 +97,7 @@ inline constexpr StageSpec STAGE_SPECS[] = {
     {38, "Stage 38", 1920, 900, 0},
     {39, "Stage 39", 1920, 900, 0},
 };
-inline constexpr int STAGE_SPEC_COUNT = 1;
+inline constexpr int STAGE_SPEC_COUNT = static_cast<int>(sizeof(STAGE_SPECS) / sizeof(STAGE_SPECS[0]));
 
 inline constexpr int TARGET_ROSTER_SIZE = 48;
 inline constexpr int TARGET_STAGE_SIZE = 40;
