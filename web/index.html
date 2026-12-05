@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Classic Street Fighter Ultra — Phase 1 Vertical Slice</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; font-family: system-ui, sans-serif; display: flex; flex-direction: column; align-items: center; }
+  canvas { border: 2px solid #444; background: #1c222d; max-width: 96vw; height: auto; margin-top: 12px; }
+  .bar { display: flex; gap: 12px; margin-top: 10px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  select, button { padding: 6px 12px; font-size: 14px; background: #222; color: #fff; border: 1px solid #555; border-radius: 4px; cursor: pointer; }
+  .legend { font-size: 13px; color: #bbb; margin-top: 8px; text-align: center; line-height: 1.5; max-width: 1200px; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <label>P1: <select id="p1Sel">
+      <option value="0" selected>Ryu — POWER</option>
+      <option value="1">Charlie Nash — COUNTER</option>
+      <option value="2">Alex — PARRY</option>
+    </select></label>
+    <label>P2: <select id="p2Sel">
+      <option value="0">Ryu — POWER</option>
+      <option value="1">Charlie Nash — COUNTER</option>
+      <option value="2" selected>Alex — PARRY</option>
+    </select></label>
+    <label>P2 Dummy: <select id="dummySel">
+      <option value="idle" selected>Stand Still</option>
+      <option value="block">Always Block (Test Chip &amp; Pushback)</option>
+      <option value="hadoken">Repeat Special / Projectile (Test Parry)</option>
+      <option value="jab">Repeat Standing Jab (Test Parry &amp; Counter)</option>
+    </select></label>
+    <button id="resetBtn">Reset Match</button>
+  </div>
+  <canvas id="game" width="1920" height="1080"></canvas>
+  <div class="legend">
+    <strong>P1 Controls:</strong> WASD = Move/Jump/Crouch | U I O = LP MP HP | J K L = LK MK HK |
+    <strong>QCF + P/K</strong> = Special (0) | <strong>QCF + PP/KK</strong> = Enhanced (0.5) |
+    <strong>2xQCF + P/K</strong> = Super (2.0) | <strong>2xQCF + PP/KK</strong> = Ultra (3.0) |
+    <strong>Counter:</strong> Fwd + PP/KK in Blockstun (1.0) | <strong>Parry:</strong> Tap Fwd/Down
+  </div>
+
+<script src="csu_wasm.js"></script>
+<script>
+const STYLE_COLORS = ['#ff3b30', '#0a84ff', '#30d158'];
+const STYLE_NAMES  = ['POWER', 'COUNTER', 'PARRY'];
+const NAMES        = ['RYU', 'CHARLIE NASH', 'ALEX'];
+
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; });
+window.addEventListener('keyup',   e => { keys[e.code] = false; });
+
+function readP1Input() {
+  let mask = 0;
+  if (keys['KeyW']) mask |= (1 << 0);
+  if (keys['KeyS']) mask |= (1 << 1);
+  if (keys['KeyA']) mask |= (1 << 2);
+  if (keys['KeyD']) mask |= (1 << 3);
+  if (keys['KeyU']) mask |= (1 << 4);
+  if (keys['KeyI']) mask |= (1 << 5);
+  if (keys['KeyO']) mask |= (1 << 6);
+  if (keys['KeyJ']) mask |= (1 << 7);
+  if (keys['KeyK']) mask |= (1 << 8);
+  if (keys['KeyL']) mask |= (1 << 9);
+
+  // USB Arcade Stick / Gamepad 0 support
+  const gp = navigator.getGamepads ? navigator.getGamepads()[0] : null;
+  if (gp) {
+    if (gp.axes[1] < -0.5 || gp.buttons[12]?.pressed) mask |= (1 << 0);
+    if (gp.axes[1] >  0.5 || gp.buttons[13]?.pressed) mask |= (1 << 1);
+    if (gp.axes[0] < -0.5 || gp.buttons[14]?.pressed) mask |= (1 << 2);
+    if (gp.axes[0] >  0.5 || gp.buttons[15]?.pressed) mask |= (1 << 3);
+    if (gp.buttons[2]?.pressed) mask |= (1 << 4); // LP
+    if (gp.buttons[3]?.pressed) mask |= (1 << 5); // MP
+    if (gp.buttons[5]?.pressed) mask |= (1 << 6); // HP
+    if (gp.buttons[0]?.pressed) mask |= (1 << 7); // LK
+    if (gp.buttons[1]?.pressed) mask |= (1 << 8); // MK
+    if (gp.buttons[7]?.pressed) mask |= (1 << 9); // HK
+  }
+  return mask;
+}
+
+let dummyFrame = 0;
+
+function readP2DummyInput(d) {
+  const mode = document.getElementById('dummySel').value;
+  if (mode === 'idle') return 0;
+
+  // Determine Back and Forward for P2 based on P2 facing (d[19])
+  const p2Facing = d ? d[19] : -1;
+  const BACK  = (p2Facing === -1) ? (1 << 3) : (1 << 2);
+  const FWD   = (p2Facing === -1) ? (1 << 2) : (1 << 3);
+  const DOWN  = (1 << 1);
+  const LP    = (1 << 4);
+
+  dummyFrame++;
+
+  if (mode === 'block') {
+    return BACK;
+  }
+
+  if (mode === 'jab') {
+    return (dummyFrame % 45 === 1) ? LP : 0;
+  }
+
+  if (mode === 'hadoken') {
+    const cycle = dummyFrame % 90;
+    if (cycle === 1 || cycle === 2) return DOWN;
+    if (cycle === 3 || cycle === 4) return DOWN | FWD;
+    if (cycle === 5)                return FWD | LP;
+    return 0;
+  }
+
+  return 0;
+}
+
+Module.onRuntimeInitialized = () => {
+  const init    = Module.cwrap('csu_init', null, ['number', 'number']);
+  const step    = Module.cwrap('csu_step', null, ['number', 'number']);
+  const getPtr  = Module.cwrap('csu_get_render_state', 'number', []);
+  const canvas  = document.getElementById('game');
+  const ctx     = canvas.getContext('2d');
+  const p1Sel   = document.getElementById('p1Sel');
+  const p2Sel   = document.getElementById('p2Sel');
+
+  const restart = () => {
+    dummyFrame = 0;
+    init(+p1Sel.value, +p2Sel.value);
+  };
+  document.getElementById('resetBtn').onclick = restart;
+  p1Sel.onchange = restart;
+  p2Sel.onchange = restart;
+  restart();
+
+  function drawBox(x, y, w, h, fill, stroke) {
+    const sy = 1080 - y - h;
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, sy, w, h);
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x, sy, w, h);
+  }
+
+  let lastState = null;
+
+  function loop() {
+    step(readP1Input(), readP2DummyInput(lastState));
+    const ptr = getPtr() >> 2;
+    const d = Module.HEAP32.subarray(ptr, ptr + 64);
+    lastState = d;
+
+    // Stage Background
+    ctx.fillStyle = '#1c222d';
+    ctx.fillRect(0, 0, 1920, 1080);
+    ctx.fillStyle = '#2d3545';
+    ctx.fillRect(0, 1080 - 120, 1920, 120);
+
+    // Draw Fighters & 5-Layer AABBs
+    for (let i = 0; i < 2; i++) {
+      const o = i * 12;
+      const bo = 24 + i * 14;
+      const style = d[o + 9];
+
+      // Pushbox (Yellow), Hurtbox (Green), Parry Sensor (Cyan), Hitbox (Red)
+      drawBox(d[bo+0], d[bo+1], d[bo+2], d[bo+3], 'rgba(255,214,0,0.18)', '#ffd600');
+      drawBox(d[bo+4], d[bo+5], d[bo+6], d[bo+7], 'rgba(0,230,118,0.22)', '#00e676');
+      if (d[bo + 13]) {
+        drawBox(d[bo+4]-12, d[bo+5], d[bo+6]+24, d[bo+7], 'rgba(0,229,255,0.30)', '#00e5ff');
+      }
+      if (d[bo + 8]) {
+        drawBox(d[bo+9], d[bo+10], d[bo+11], d[bo+12], 'rgba(255,23,68,0.38)', '#ff1744');
+      }
+
+      // HUD Fighter Name (White) + Color-Coded Style Word (POWER / COUNTER / PARRY)
+      const leftSide = (i === 0);
+      const hudX = leftSide ? 80 : 1140;
+      const fighterName = `${NAMES[d[o+10]]} `;
+      ctx.font = 'bold 26px sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(fighterName, hudX, 52);
+
+      const nameWidth = ctx.measureText(fighterName).width;
+      ctx.fillStyle = STYLE_COLORS[style];
+      ctx.fillText(STYLE_NAMES[style], hudX + nameWidth, 52);
+
+      // Vitality Bar
+      ctx.fillStyle = '#333';
+      ctx.fillRect(hudX, 66, 700, 32);
+      ctx.fillStyle = '#ffd60a';
+      ctx.fillRect(hudX, 66, 700 * (d[o+2] / d[o+3]), 32);
+
+      // 3-Bar Super / Ultra Meter with 0.5-bar tick notches
+      const meterY = 980;
+      ctx.fillStyle = '#222';
+      ctx.fillRect(hudX, meterY, 600, 34);
+      ctx.fillStyle = (d[o+5] === 300) ? '#ff2d55' : (d[o+5] >= 200) ? '#ff9f0a' : '#32ade6';
+      ctx.fillRect(hudX, meterY, 600 * (d[o+5] / 300), 34);
+      ctx.strokeStyle = '#fff';
+      for (let t = 1; t < 6; t++) {
+        ctx.beginPath();
+        ctx.moveTo(hudX + t * 100, meterY);
+        ctx.lineTo(hudX + t * 100, meterY + 34);
+        ctx.stroke();
+      }
+    }
+
+    // Draw Active Projectiles
+    for (let p = 0; p < 4; p++) {
+      const po = 52 + p * 3;
+      if (d[po]) {
+        drawBox(d[po+1] - 30, d[po+2] - 30, 60, 60, 'rgba(64,196,255,0.5)', '#40c4ff');
+      }
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
