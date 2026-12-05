@@ -102,7 +102,7 @@ inline constexpr int STAGE_SPEC_COUNT = static_cast<int>(sizeof(STAGE_SPECS) / s
 inline constexpr int TARGET_ROSTER_SIZE = 48;
 inline constexpr int TARGET_STAGE_SIZE = 40;
 struct StoryChapterSpec { uint8_t act; uint8_t chapter; const char* title; uint16_t stage_id; uint8_t p1_id; uint8_t p2_id; };
-inline constexpr StoryChapterSpec CONVERGENCE_STORY[] = {{1,1,"Convergence Begins",0,0,1},{2,1,"Clash of Styles",0,1,2},{3,1,"Fractured Horizon",0,0,2},{4,1,"Rift Overdrive",0,2,0},{5,1,"1997: Final Convergence",0,0,2}};
+inline constexpr StoryChapterSpec CONVERGENCE_STORY[] = {{1,1,"Convergence Begins",0,0,1},{1,2,"Harbor Crossroads",23,24,25},{2,1,"Clash of Styles",22,1,2},{2,2,"Shadow & Moonlight",25,27,28},{3,1,"Fractured Horizon",28,29,30},{3,2,"Iron Lineage",35,37,38},{4,1,"Rift Overdrive",34,26,31},{4,2,"Temple of Resonance",29,40,41},{5,1,"Rift Nexus Ascent",38,0,34},{5,2,"1997: Final Convergence",39,0,47}};
 inline constexpr int CONVERGENCE_STORY_COUNT = sizeof(CONVERGENCE_STORY)/sizeof(CONVERGENCE_STORY[0]);
 
 inline constexpr const FighterSpec& FindFighterSpec(uint8_t id) { for (int i = 0; i < ROSTER_SPEC_COUNT; ++i) { if (ROSTER_SPECS[i].id == id) return ROSTER_SPECS[i]; } return ROSTER_SPECS[0]; }
