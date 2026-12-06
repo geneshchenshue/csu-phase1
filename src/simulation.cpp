@@ -23,8 +23,7 @@ void Simulation::InitFighter(int idx, FighterId id, int32_t start_x, int8_t faci
     f.facing = facing;
     f.super_gauge = 100; // Start with 1.0 Bar in prototype for immediate testing
 
-    int spec_idx = (idx < ROSTER_SPEC_COUNT) ? idx : 0;
-    const FighterSpec& spec = ROSTER_SPECS[spec_idx];
+    const FighterSpec& spec = FindFighterSpec(static_cast<uint8_t>(id));
     f.style = (spec.style_id == 0) ? StyleType::RedPower : (spec.style_id == 1) ? StyleType::BlueCounter : StyleType::GreenParry;
     f.max_vitality = spec.max_vitality;
     f.max_stun = spec.max_stun;
