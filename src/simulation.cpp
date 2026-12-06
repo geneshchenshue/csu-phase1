@@ -118,11 +118,13 @@ void Simulation::UpdateFighter(int idx, uint16_t raw) {
     bool double_btn = (punch_count >= 2) || (kick_count >= 2);
     bool kick_used  = (kick_count > 0) && (punch_count == 0);
 
-    bool fresh_parry_tap = (dir == 6 && f.dir_history[1] != 6 && f.dir_history[1] != 3 && f.dir_history[1] != 9) ||
-                           (dir == 2 && f.dir_history[1] != 2 && f.dir_history[1] != 1 && f.dir_history[1] != 3);
-    if (f.style == StyleType::GreenParry && fresh_parry_tap &&
-        f.parry_lockout_frames == 0 &&
-        (f.state == ActionState::Idle || f.state == ActionState::WalkForward || f.state == ActionState::Crouch)) {
+    bool fresh_fwd_tap = (dir == 6 && f.dir_history[1] != 6 && f.dir_history[1] != 3 && f.dir_history[1] != 9);
+    bool fresh_down_tap = (dir == 2 && f.dir_history[1] != 2 && f.dir_history[1] != 1 && f.dir_history[1] != 3);
+    bool can_parry_state = (f.state == ActionState::Idle || f.state == ActionState::WalkForward ||
+                            f.state == ActionState::Crouch || f.state == ActionState::Jump);
+    bool valid_parry_dir = (f.state == ActionState::Jump) ? fresh_fwd_tap : (fresh_fwd_tap || fresh_down_tap);
+    if (f.style == StyleType::GreenParry && valid_parry_dir &&
+        f.parry_lockout_frames == 0 && can_parry_state) {
         f.parry_active_frames = 10;
         f.parry_lockout_frames = 23;
     }
